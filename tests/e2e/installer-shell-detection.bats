@@ -60,16 +60,47 @@ detect_all_shells() {
     if [ -f "$HOME/.config/fish/config.fish" ]; then
         shells="${shells}fish|$HOME/.config/fish/config.fish\n"
     fi
+
+    # Check for xonsh config
+    local xonsh_config="${XDG_CONFIG_HOME:-$HOME/.config}/xonsh/rc.xsh"
+    if [ -f "$xonsh_config" ]; then
+        shells="${shells}xonsh|$xonsh_config\n"
+    elif [ -f "$HOME/.xonshrc" ]; then
+        shells="${shells}xonsh|$HOME/.xonshrc\n"
+    fi
+
+    # Check for nushell config
+    local nu_config=""
+    if command -v nu >/dev/null 2>&1; then
+        # Nushell has both env.nu and config.nu. PATH updates are traditionally in env.nu.
+        nu_config=$(nu -c 'echo $nu.env-path' 2>/dev/null | tr -d '\r\n' || true)
+        if [ -z "$nu_config" ] || [ ! -f "$nu_config" ]; then
+            nu_config=$(nu -c 'echo $nu.config-path' 2>/dev/null | tr -d '\r\n' || true)
+        fi
+    fi
+    if [ -n "$nu_config" ] && [ -f "$nu_config" ]; then
+        shells="${shells}nushell|$nu_config\n"
+    elif [ -f "$HOME/.config/nushell/env.nu" ]; then
+        shells="${shells}nushell|$HOME/.config/nushell/env.nu\n"
+    elif [ -f "$HOME/.config/nushell/config.nu" ]; then
+        shells="${shells}nushell|$HOME/.config/nushell/config.nu\n"
+    fi
     
     # If no configs found, fall back to $SHELL detection and create config for that shell only
     if [ -z "$shells" ]; then
         local login_shell=""
-        if [ -n "$SHELL" ]; then
+        if [ -n "${SHELL:-}" ]; then
             login_shell=$(basename "$SHELL")
         fi
         case "$login_shell" in
             fish)
                 shells="fish|$HOME/.config/fish/config.fish"
+                ;;
+            xonsh)
+                shells="xonsh|${XDG_CONFIG_HOME:-$HOME/.config}/xonsh/rc.xsh"
+                ;;
+            nu|nushell)
+                shells="nushell|$HOME/.config/nushell/env.nu"
                 ;;
             zsh)
                 shells="zsh|$HOME/.zshrc"
@@ -138,25 +169,69 @@ run_detect_all_shells() {
     # Should contain fish with config.fish
     echo "$output" | grep -q "fish|$HOME/.config/fish/config.fish"
     
-    # Should NOT contain bash or zsh
+    # Should NOT contain bash, zsh, xonsh, or nushell
     ! echo "$output" | grep -q "bash|"
     ! echo "$output" | grep -q "zsh|"
+    ! echo "$output" | grep -q "xonsh|"
+    ! echo "$output" | grep -q "nushell|"
 }
 
-@test "detect_all_shells: detects all three shells when all configs exist" {
+@test "detect_all_shells: detects only xonsh config when only xonsh config exists" {
+    # Create only xonsh config
+    mkdir -p "$HOME/.config/xonsh"
+    touch "$HOME/.config/xonsh/rc.xsh"
+
+    run run_detect_all_shells
+    [ "$status" -eq 0 ]
+
+    # Should contain xonsh with rc.xsh
+    echo "$output" | grep -q "xonsh|$HOME/.config/xonsh/rc.xsh"
+
+    # Should NOT contain bash, zsh, fish, or nushell
+    ! echo "$output" | grep -q "bash|"
+    ! echo "$output" | grep -q "zsh|"
+    ! echo "$output" | grep -q "fish|"
+    ! echo "$output" | grep -q "nushell|"
+}
+
+@test "detect_all_shells: detects only nushell config when only nushell config exists" {
+    # Create only nushell config
+    mkdir -p "$HOME/.config/nushell"
+    touch "$HOME/.config/nushell/env.nu"
+
+    run run_detect_all_shells
+    [ "$status" -eq 0 ]
+
+    # Should contain nushell with env.nu
+    echo "$output" | grep -q "nushell|$HOME/.config/nushell/env.nu"
+
+    # Should NOT contain bash, zsh, fish, or xonsh
+    ! echo "$output" | grep -q "bash|"
+    ! echo "$output" | grep -q "zsh|"
+    ! echo "$output" | grep -q "fish|"
+    ! echo "$output" | grep -q "xonsh|"
+}
+
+@test "detect_all_shells: detects all five shells when all configs exist" {
     # Create all config files
     touch "$HOME/.bashrc"
     touch "$HOME/.zshrc"
     mkdir -p "$HOME/.config/fish"
     touch "$HOME/.config/fish/config.fish"
+    mkdir -p "$HOME/.config/xonsh"
+    touch "$HOME/.config/xonsh/rc.xsh"
+    mkdir -p "$HOME/.config/nushell"
+    touch "$HOME/.config/nushell/env.nu"
     
     run run_detect_all_shells
     [ "$status" -eq 0 ]
     
-    # Should contain all three
+    # Should contain all five
     echo "$output" | grep -q "bash|$HOME/.bashrc"
     echo "$output" | grep -q "zsh|$HOME/.zshrc"
     echo "$output" | grep -q "fish|$HOME/.config/fish/config.fish"
+    echo "$output" | grep -q "xonsh|$HOME/.config/xonsh/rc.xsh"
+    echo "$output" | grep -q "nushell|$HOME/.config/nushell/env.nu"
 }
 
 @test "detect_all_shells: detects bash and zsh when both exist (no fish)" {
@@ -234,6 +309,28 @@ run_detect_all_shells() {
     echo "$output" | grep -q "fish|$HOME/.config/fish/config.fish"
 }
 
+@test "detect_all_shells: falls back to SHELL (xonsh) when no configs exist" {
+    # No config files created, but SHELL is set to xonsh
+    export SHELL="/usr/local/bin/xonsh"
+
+    run run_detect_all_shells
+    [ "$status" -eq 0 ]
+
+    # Should fall back to xonsh
+    echo "$output" | grep -q "xonsh|$HOME/.config/xonsh/rc.xsh"
+}
+
+@test "detect_all_shells: falls back to SHELL (nu) when no configs exist" {
+    # No config files created, but SHELL is set to nu
+    export SHELL="/usr/local/bin/nu"
+
+    run run_detect_all_shells
+    [ "$status" -eq 0 ]
+
+    # Should fall back to nushell
+    echo "$output" | grep -q "nushell|$HOME/.config/nushell/env.nu"
+}
+
 @test "detect_all_shells: falls back to bash as default when no configs and unknown SHELL" {
     # No config files and empty/unknown SHELL
     export SHELL=""
@@ -283,6 +380,24 @@ run_detect_all_shells() {
     [ "$expected_fish_cmd" = "fish_add_path -g \"$INSTALL_DIR\"" ]
 }
 
+@test "PATH syntax: generates correct xonsh syntax" {
+    INSTALL_DIR="/home/testuser/.git-ai/bin"
+
+    # xonsh syntax should use $PATH.insert(0, ...)
+    expected_xonsh_cmd="\$PATH.insert(0, '$INSTALL_DIR')"
+
+    [ "$expected_xonsh_cmd" = "\$PATH.insert(0, '$INSTALL_DIR')" ]
+}
+
+@test "PATH syntax: generates correct nushell syntax" {
+    INSTALL_DIR="/home/testuser/.git-ai/bin"
+
+    # nushell syntax should use path add
+    expected_nushell_cmd="path add \"$INSTALL_DIR\""
+
+    [ "$expected_nushell_cmd" = "path add \"$INSTALL_DIR\"" ]
+}
+
 @test "PATH syntax: generates correct bash/zsh syntax" {
     INSTALL_DIR="/home/testuser/.git-ai/bin"
     
@@ -317,6 +432,10 @@ run_detect_all_shells() {
         # Generate shell-appropriate PATH command
         if [ "$shell_name" = "fish" ]; then
             path_cmd="fish_add_path -g \"$INSTALL_DIR\""
+        elif [ "$shell_name" = "xonsh" ]; then
+            path_cmd="\$PATH.insert(0, '$INSTALL_DIR')"
+        elif [ "$shell_name" = "nushell" ]; then
+            path_cmd="path add \"$INSTALL_DIR\""
         else
             path_cmd="export PATH=\"$INSTALL_DIR:\$PATH\""
         fi

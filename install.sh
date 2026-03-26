@@ -145,6 +145,31 @@ detect_all_shells() {
     if [ -f "$HOME/.config/fish/config.fish" ]; then
         shells="${shells}fish|$HOME/.config/fish/config.fish\n"
     fi
+
+    # Check for xonsh config
+    local xonsh_config="${XDG_CONFIG_HOME:-$HOME/.config}/xonsh/rc.xsh"
+    if [ -f "$xonsh_config" ]; then
+        shells="${shells}xonsh|$xonsh_config\n"
+    elif [ -f "$HOME/.xonshrc" ]; then
+        shells="${shells}xonsh|$HOME/.xonshrc\n"
+    fi
+
+    # Check for nushell config
+    local nu_config=""
+    if command -v nu >/dev/null 2>&1; then
+        # Nushell has both env.nu and config.nu. PATH updates are traditionally in env.nu.
+        nu_config=$(nu -c 'echo $nu.env-path' 2>/dev/null | tr -d '\r\n' || true)
+        if [ -z "$nu_config" ] || [ ! -f "$nu_config" ]; then
+            nu_config=$(nu -c 'echo $nu.config-path' 2>/dev/null | tr -d '\r\n' || true)
+        fi
+    fi
+    if [ -n "$nu_config" ] && [ -f "$nu_config" ]; then
+        shells="${shells}nushell|$nu_config\n"
+    elif [ -f "$HOME/.config/nushell/env.nu" ]; then
+        shells="${shells}nushell|$HOME/.config/nushell/env.nu\n"
+    elif [ -f "$HOME/.config/nushell/config.nu" ]; then
+        shells="${shells}nushell|$HOME/.config/nushell/config.nu\n"
+    fi
     
     # If no configs found, fall back to $SHELL detection and create config for that shell only
     if [ -z "$shells" ]; then
@@ -155,6 +180,12 @@ detect_all_shells() {
         case "$login_shell" in
             fish)
                 shells="fish|$HOME/.config/fish/config.fish"
+                ;;
+            xonsh)
+                shells="xonsh|${XDG_CONFIG_HOME:-$HOME/.config}/xonsh/rc.xsh"
+                ;;
+            nu|nushell)
+                shells="nushell|$HOME/.config/nushell/env.nu"
                 ;;
             zsh)
                 shells="zsh|$HOME/.zshrc"
@@ -374,15 +405,25 @@ while IFS='|' read -r shell_name config_file; do
     # Generate shell-appropriate PATH command
     if [ "$shell_name" = "fish" ]; then
         path_cmd="fish_add_path -g \"$INSTALL_DIR\""
-        # Create fish config directory if it doesn't exist (for fallback case)
-        config_dir="$(dirname "$config_file")"
-        if [ ! -d "$config_dir" ]; then
-            mkdir -p "$config_dir"
-            CREATED_SHELL_PATHS="${CREATED_SHELL_PATHS}${config_dir}\n"
-        fi
+    elif [ "$shell_name" = "xonsh" ]; then
+        path_cmd="\$PATH.insert(0, '$INSTALL_DIR')"
+    elif [ "$shell_name" = "nushell" ]; then
+        path_cmd="path add \"$INSTALL_DIR\""
     else
         path_cmd="export PATH=\"$INSTALL_DIR:\$PATH\""
     fi
+
+    # Create config directory if it doesn't exist (for fallback case)
+    # This is mainly needed for shells that store configs in subdirectories
+    case "$shell_name" in
+        fish|xonsh|nushell)
+            config_dir="$(dirname "$config_file")"
+            if [ ! -d "$config_dir" ]; then
+                mkdir -p "$config_dir"
+                CREATED_SHELL_PATHS="${CREATED_SHELL_PATHS}${config_dir}\n"
+            fi
+            ;;
+    esac
     
     # Create config file if it doesn't exist (for fallback case when no configs found)
     if [ ! -f "$config_file" ]; then
